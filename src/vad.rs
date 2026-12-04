@@ -62,10 +62,42 @@ impl ActivityDetector for EnergyGate {
     }
 }
 
+/// The Silero VAD v5 ONNX model (snakers4/silero-vad v5.1.2, MIT; see
+/// `models/LICENSE-silero-vad`).
+#[cfg(feature = "silero")]
+const SILERO_MODEL: &[u8] = include_bytes!("../models/silero_vad.onnx");
+
+/// The process-wide ONNX Runtime environment.
+///
+/// ort allows exactly one environment per process and offers no way to fetch
+/// one created elsewhere, so clipclip creates it lazily on first Silero use and
+/// keeps it for the life of the process.
+#[cfg(feature = "silero")]
+fn ort_env() -> Result<&'static ort::environment::Environment> {
+    use std::sync::OnceLock;
+    static ENV: OnceLock<ort::environment::Environment> = OnceLock::new();
+    if let Some(env) = ENV.get() {
+        return Ok(env);
+    }
+    let env = ort::init().with_name("clipclip").build().map_err(|e| {
+        Error::Vad(format!(
+            "creating the ONNX Runtime environment failed ({e}); if your application \
+             also uses `ort`, note that only one environment may exist per process"
+        ))
+    })?;
+    // A concurrent first call may have won the race; either value is the one
+    // process-wide environment, so keep whichever got stored.
+    Ok(ENV.get_or_init(|| env))
+}
+
 /// Silero V5 neural VAD. 16 kHz only, fixed 512-sample window.
+///
+/// The model is recurrent: `state` carries its hidden state from one window to
+/// the next (and across segments, which are contiguous audio).
 #[cfg(feature = "silero")]
 struct SileroVad {
-    vad: voice_activity_detector::VoiceActivityDetector,
+    session: ort::session::Session,
+    state: Vec<f32>,
     threshold: f32,
     min_active_ratio: f32,
 }
@@ -73,18 +105,59 @@ struct SileroVad {
 #[cfg(feature = "silero")]
 impl SileroVad {
     const WINDOW: usize = 512;
+    const SAMPLE_RATE: i64 = 16_000;
+    const STATE_SHAPE: [usize; 3] = [2, 1, 128];
+    const STATE_LEN: usize = 2 * 128;
 
     fn new(threshold: f32, min_active_ratio: f32) -> Result<Self> {
-        let vad = voice_activity_detector::VoiceActivityDetector::builder()
-            .sample_rate(16_000_i64)
-            .chunk_size(Self::WINDOW)
-            .build()
-            .map_err(|e| Error::Vad(e.to_string()))?;
+        use ort::session::{builder::GraphOptimizationLevel, Session};
+        let vad_err = |e: &dyn std::fmt::Display| Error::Vad(format!("loading Silero: {e}"));
+        let session = Session::builder(ort_env()?)
+            .map_err(|e| vad_err(&e))?
+            .with_optimization_level(GraphOptimizationLevel::Level3)
+            .map_err(|e| vad_err(&e))?
+            .with_intra_threads(1)
+            .map_err(|e| vad_err(&e))?
+            .with_inter_threads(1)
+            .map_err(|e| vad_err(&e))?
+            .commit_from_memory(SILERO_MODEL)
+            .map_err(|e| vad_err(&e))?;
         Ok(Self {
-            vad,
+            session,
+            state: vec![0.0; Self::STATE_LEN],
             threshold,
             min_active_ratio,
         })
+    }
+
+    /// Speech probability of one 512-sample window; advances the model state.
+    fn predict(&mut self, window: &[f32; Self::WINDOW]) -> ort::Result<f32> {
+        use ort::value::Tensor;
+        let inputs = ort::inputs![
+            "input" => Tensor::from_array(([1, Self::WINDOW], window.to_vec()))?,
+            "state" => Tensor::from_array((Self::STATE_SHAPE, self.state.clone()))?,
+            "sr" => Tensor::from_array(([0usize; 0], vec![Self::SAMPLE_RATE]))?,
+        ];
+        let outputs = self.session.run(inputs)?;
+        let (_, next_state) = outputs["stateN"].try_extract_tensor::<f32>()?;
+        let (_, prob) = outputs["output"].try_extract_tensor::<f32>()?;
+        if next_state.len() != Self::STATE_LEN || prob.is_empty() {
+            return Err(ort::Error::new("unexpected Silero output shape"));
+        }
+        self.state.copy_from_slice(next_state);
+        Ok(prob[0])
+    }
+
+    /// Whether one window counts as speech. An inference error keeps the
+    /// window (fail open: dropping audio silently is worse than keeping it).
+    fn window_active(&mut self, window: &[f32; Self::WINDOW]) -> bool {
+        match self.predict(window) {
+            Ok(p) => p > self.threshold,
+            Err(e) => {
+                log::error!("Silero VAD inference failed, keeping the window: {e}");
+                true
+            }
+        }
     }
 }
 
@@ -96,15 +169,15 @@ impl ActivityDetector for SileroVad {
         let (windows, rem) = samples.as_chunks::<{ Self::WINDOW }>();
         for w in windows {
             total += 1;
-            if self.vad.predict(w.to_vec()) > self.threshold {
+            if self.window_active(w) {
                 active += 1;
             }
         }
         if !rem.is_empty() {
             total += 1;
-            let mut padded = vec![0.0f32; Self::WINDOW];
+            let mut padded = [0.0f32; Self::WINDOW];
             padded[..rem.len()].copy_from_slice(rem);
-            if self.vad.predict(padded) > self.threshold {
+            if self.window_active(&padded) {
                 active += 1;
             }
         }

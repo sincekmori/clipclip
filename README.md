@@ -140,7 +140,7 @@ Segment delivery is completely unaffected, and without a tap there is zero overh
 | Feature | Default | What it adds | Build needs |
 |---|---|---|---|
 | `opus`   | ✅ | Ogg Opus output | **CMake + a C compiler** (vendored libopus) |
-| `silero` | — | Silero V5 neural VAD | downloads an ONNX runtime at build time |
+| `silero` | — | Silero V5 neural VAD | downloads a prebuilt ONNX Runtime at build time (none exists for Intel Macs) |
 
 WAV output and the energy gate are always available and pure-Rust.
 To drop the native Opus dependency entirely:
@@ -149,12 +149,15 @@ To drop the native Opus dependency entirely:
 clipclip = { version = "0.1", default-features = false }   # WAV only, no CMake
 ```
 
+`silero` runs the model through [`ort`](https://crates.io/crates/ort) (ONNX Runtime), which allows only one ONNX Runtime environment per process.
+clipclip creates it on first use, so an application that also uses `ort` directly cannot build a second one, and vice versa.
+
 ## Platform support
 
 | Platform | Mic | System audio (loopback) | Opus | Silero VAD | Notes |
 |---|---|---|---|---|---|
 | Windows | ✅ | ✅ WASAPI loopback | ✅ | ✅ | |
-| macOS | ✅ | ✅ process tap (14.2+) | ✅ | ✅ | Screen Recording permission for loopback |
+| macOS | ✅ | ✅ process tap (14.2+) | ✅ | ✅ Apple silicon | Screen Recording permission for loopback |
 | Linux | ✅ | ✅ PulseAudio/PipeWire monitor | ✅ | ✅ | needs `libasound2-dev` to build |
 | iOS | ✅ | ❌ (OS restriction) | ✅ | ❌ untested | see [iOS](#ios) |
 | Android | ✅ | ❌ (OS restriction) | ✅ | ❌ untested | API 26+; see [Android](#android) |
