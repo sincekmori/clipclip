@@ -5,12 +5,7 @@ all-features = true
 
 [advisories]
 yanked = "deny"
-ignore = [
-    # `paste` is archived/unmaintained. It is pulled in only transitively (e.g.
-    # via the ONNX/`ort` stack behind the `silero` feature); there is no
-    # vulnerability and no upgrade path from here. Revisit if it disappears.
-    "RUSTSEC-2024-0436",
-]
+ignore = []
 
 [licenses]
 # Permissive licenses accepted in the dependency tree.

@@ -14,10 +14,10 @@ categories = ["multimedia::audio", "multimedia::encoding"]
 default = ["opus"]
 # Ogg Opus encoding via vendored libopus/libopusenc.
 opus = ["dep:libopusenc"]
-# Silero V5 neural voice-activity detection (downloads an ONNX runtime at build
-# time, embeds the model). Without it, only the dependency-free energy gate is
-# available.
-silero = ["dep:voice_activity_detector"]
+# Silero V5 neural voice-activity detection (downloads a prebuilt ONNX Runtime at
+# build time, embeds the model). Without it, only the dependency-free energy gate
+# is available.
+silero = ["dep:ort"]
 
 [dependencies]
 cpal = "0.18"          # cross-platform capture (mic + loopback)
@@ -27,7 +27,23 @@ log = "0.4"
 thiserror = "2"
 
 libopusenc = { version = "0.2", optional = true }
-voice_activity_detector = { version = "0.2", optional = true }
+# ONNX Runtime for the `silero` feature. Pinned exactly: ort 2.0 release
+# candidates make breaking API changes between RCs. Default features are trimmed
+# to what clipclip uses:
+# - download-binaries + tls-native: fetch the prebuilt static ONNX Runtime at
+#   build time (same TLS stack as before, no extra build requirements);
+# - copy-dylibs: the Windows build links DirectML, whose DLL must sit next to
+#   the executable. rc.14+ computes that directory correctly under Cargo's
+#   build-dir layout v2 (Rust 1.100+); rc.10 (via voice_activity_detector)
+#   panicked there;
+# - api-17: the oldest ONNX Runtime C API level; Silero needs nothing newer.
+ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = [
+    "std",
+    "download-binaries",
+    "tls-native",
+    "copy-dylibs",
+    "api-17",
+] }
 
 # Capture system audio (the output's monitor source) on Linux via cpal's
 # PulseAudio backend; the default ALSA host doesn't expose monitor sources.
