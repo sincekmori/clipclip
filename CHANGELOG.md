@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.8](https://github.com/sincekmori/clipclip/compare/v0.2.7...v0.2.8) - 2026-12-04
+
+### Fixed
+
+- *(vad)* run Silero on ort 2.0.0-rc.15 so `silero` builds with Rust 1.100+ on Windows
+- support I24 capture samples
+
+### Other
+
+- Merge pull request #25 from AnimeForLife191/support-i24-samples
+- Merge pull request #27 from sincekmori/claude/eloquent-ritchie-2i7fcg
+- *(deps)* bump crate-ci/typos
+- *(deps)* bump crate-ci/typos
+
 ## [0.2.7](https://github.com/sincekmori/clipclip/compare/v0.2.6...v0.2.7) - 2026-11-05
 
 ### Added
