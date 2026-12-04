@@ -161,6 +161,9 @@ where
         SampleFormat::U16 => build_typed::<u16, P>(device, config, producer, ch, overruns, err_fn),
         SampleFormat::I32 => build_typed::<i32, P>(device, config, producer, ch, overruns, err_fn),
         SampleFormat::F64 => build_typed::<f64, P>(device, config, producer, ch, overruns, err_fn),
+        SampleFormat::I24 => {
+            build_typed::<cpal::I24, P>(device, config, producer, ch, overruns, err_fn)
+        }
         other => {
             return Err(Error::Stream(format!(
                 "unsupported sample format {other:?}"
